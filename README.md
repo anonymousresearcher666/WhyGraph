@@ -6,16 +6,17 @@ guided by a schema snapshot (labels, relationship types, property statistics) an
 rewrite that meets the requested cardinality. Every returned rewrite is checked once on the
 data.
 
-All code is in `WhyGraph_code_20261214.zip`. Unzip it and follow this README from the
+All code is in `WhyGraph_code_20261216.zip`. Unzip it and follow this README from the
 unzipped folder:
 
 ```bash
-unzip WhyGraph_code_20261214.zip && cd WhyGraph_code_20261214
+unzip WhyGraph_code_20261216.zip && cd WhyGraph_code_20261216
 ```
 
 ```
 plugin/        Neo4j plugin (Java, Maven)
-experiments/   evaluator, workload generators, workloads and profiles, run script
+experiments/   evaluators, workload generators, workloads and profiles, run script,
+               why-not comparison with the baselines (Song, Vasilyeva, ANNA, Shiny)
 ```
 
 ## 1. Requirements
@@ -28,9 +29,9 @@ experiments/   evaluator, workload generators, workloads and profiles, run scrip
 
 ```bash
 cd plugin
-./scripts/build.sh                 # builds target/whygraph-plugin-1.0.0.jar
-./scripts/install.sh /path/to/dbms # installs into a Neo4j Desktop DBMS; or copy target/*.jar into <neo4j-home>/plugins
-mvn test                           # unit and integration tests
+./scripts/build.sh                                  # builds target/whygraph-plugin-1.0.0.jar
+./scripts/install.sh /path/to/dbms                  # copies the jar into a Neo4j Desktop DBMS; or copy target/*.jar into <neo4j-home>/plugins
+mvn test                                            # unit and integration tests
 ```
 
 Restart Neo4j and check that the procedures are loaded:
@@ -84,10 +85,10 @@ Each dataset runs in its own Neo4j instance with the plugin installed and the sn
 ## 5. Running the experiments
 
 ```bash
-export NEO4J_PASSWORD=...                          # never stored by the scripts
+export NEO4J_PASSWORD=...                 # never stored by the scripts
 export YAGO_URI=bolt://localhost:7687 SF1_URI=bolt://localhost:7688 SF10_URI=bolt://localhost:7689
-export YAGO_HOME=... SF1_HOME=... SF10_HOME=...    # Neo4j homes; only for perturbed_schema and load
-bash experiments/run_experiments.sh all            # or one experiment name, e.g. paired
+export YAGO_HOME=... SF1_HOME=... SF10_HOME=...   # Neo4j homes; only for perturbed_schema and load
+bash experiments/run_experiments.sh all   # or one experiment name, e.g. paired
 ```
 
 Results are written to `results/<experiment>/` as JSON lines, one record per request and
@@ -106,6 +107,7 @@ another. Runs can be resumed: completed (request, configuration) pairs are skipp
 | `multihop` | SF1, SF10 | `multihop_sf1`, `multihop_sf10` | `whygraph_and_exec` |
 | `two_fault` | SF1 | `two_fault_sf1` | `two_fault_all_methods`, `whygraph_structural` |
 | `whynot` | YAGO, SF1 | `whynot_*`, `whynot_twohop_*` | `whynot` |
+| `whynot_compare` | YAGO, SF1 | `whynot_*`, `whynot_twohop_*` | `whynot_baselines` (WhyGraph, Song, Song-data, Vasilyeva) and the Cypher re-implementations of ANNA and Shiny (see below) |
 | `factorial` | YAGO | `factorial_*` | `factorial` (operator set x evidence) |
 | `matched` | YAGO | `matched_deletion_*`, `matched_song_*` | `matched_deletion`, `matched_song_baselines`, `matched_song_whygraph` |
 | `structural_ops` | YAGO | `yago`, `protocol`, `adversarial` | `song_structural_ops_paired` |
@@ -117,6 +119,49 @@ another. Runs can be resumed: completed (request, configuration) pairs are skipp
 
 The why-not workloads come with a manifest (hashes of the file and of every case);
 `evaluator_whynot.py` refuses to run if they do not match.
+
+### Why-not: comparison with the baselines
+
+`whynot_compare` runs every method on the same why-not cases (40 YAGO + 40 SF1 single-hop,
+30 + 30 two-hop), with the same 30-second budget and the same exact oracle
+(`why_not_exact.validate_rewrite`): a rewrite counts only if its answer contains the expected
+node, identified by its `elementId`, and has 1 to 100 rows. Neo4j's plan cache is cleared
+before every call and the order of the methods rotates from one case to the next. Every
+record also says whether the rewrite returns exactly the query before the fault and whether
+it keeps the pattern connected (no Cartesian product).
+
+- **Song, Song-data, Vasilyeva** (`whynot_compare_baselines.py`, profiles
+  `whynot_baselines.yaml`). These baselines have no why-not input; since the faulty query of
+  every case is empty (checked on the graph before the run), each is called in its own
+  why-empty mode with target [1, 100]. Cases whose faulty query is not empty are recorded as
+  not applicable for them (`--allow-nonempty`); WhyGraph runs on every case through `why.not`.
+- **ANNA** (Wang et al., Knowledge and Information Systems, 2019) and **Shiny** (Parkin et
+  al., WISE 2022), two why-not methods for SPARQL, re-implemented for Cypher in
+  `sparql_whynot_methods.py` (runner `whynot_compare_sparql.py`). They do not use the
+  plugin. A Cypher pattern maps onto triple patterns one to one: a label `(v:L)` is
+  `?v rdf:type L`, a predicate `v.p = c` is `?v p c`, a relationship `(a)-[:T]->(b)` is
+  `?a T ?b`. Both substitute the missing node into the query (`elementId(v) = ...`), which
+  turns why-not into why-empty, and execute their subqueries on the data; the number of
+  executed queries is recorded.
+  - *Shiny*: minimal failure-inducing and maximal succeeding subqueries (MFIS/XSS) of the
+    substituted query, computed with the lattice-based algorithm (a first MFIS by removing
+    atoms one by one, then the largest subqueries that avoid every found MFIS). The rewrite
+    is the largest XSS without the substitution (`shiny-parkin22`); `shiny-parkin22-best`
+    takes, among all XSS, one that the oracle accepts, an optimistic upper bound since the
+    method gives no rule to choose among them.
+  - *ANNA*: the query is split into parts (one per subject variable); inside each part the
+    patterns are added one at a time to a detecting query in ANNA's selectivity order and
+    executed; a pattern that makes the answer empty is modified by Reverse() (direction),
+    then Modify() to a related term, then to a variable; patterns that cannot be repaired
+    are left to the inter-part step. The graph schema (labels and relationship types that
+    the count store connects, by frequency) replaces the ontology that ANNA uses to find
+    related terms; a term absent from the schema is replaced by a variable. Reverse() comes
+    first because a reversed predicate has similarity 1 with itself, the maximum of ANNA's
+    term similarity.
+
+The re-implementation can be checked without Neo4j: `python3 experiments/test_sparql_whynot_methods.py`
+parses every why-not case, checks that every generated query is accepted by the oracle, and
+runs both methods on a synthetic graph built from each case.
 
 ### Generating new workloads
 
