@@ -6,17 +6,17 @@ guided by a schema snapshot (labels, relationship types, property statistics) an
 rewrite that meets the requested cardinality. Every returned rewrite is checked once on the
 data.
 
-All code is in `WhyGraph_code_20261216.zip`. Unzip it and follow this README from the
+All code is in `WhyGraph_code_20261217.zip`. Unzip it and follow this README from the
 unzipped folder:
 
 ```bash
-unzip WhyGraph_code_20261216.zip && cd WhyGraph_code_20261216
+unzip WhyGraph_code_20261217.zip && cd WhyGraph_code_20261217
 ```
 
 ```
 plugin/        Neo4j plugin (Java, Maven)
 experiments/   evaluators, workload generators, workloads and profiles, run script,
-               why-not comparison with the baselines (Song, Vasilyeva, ANNA, Shiny)
+               why-not comparison with Song, Vasilyeva, Song's why-not, ANNA and Shiny
 ```
 
 ## 1. Requirements
@@ -107,7 +107,7 @@ another. Runs can be resumed: completed (request, configuration) pairs are skipp
 | `multihop` | SF1, SF10 | `multihop_sf1`, `multihop_sf10` | `whygraph_and_exec` |
 | `two_fault` | SF1 | `two_fault_sf1` | `two_fault_all_methods`, `whygraph_structural` |
 | `whynot` | YAGO, SF1 | `whynot_*`, `whynot_twohop_*` | `whynot` |
-| `whynot_compare` | YAGO, SF1 | `whynot_*`, `whynot_twohop_*` | `whynot_baselines` (WhyGraph, Song, Song-data, Vasilyeva) and the Cypher re-implementations of ANNA and Shiny (see below) |
+| `whynot_compare` | YAGO, SF1 | `whynot_*`, `whynot_twohop_*` | `whynot_baselines` (WhyGraph, Song, Song-data, Vasilyeva) and the Cypher re-implementations of Song et al.'s why-not, ANNA and Shiny (see below) |
 | `factorial` | YAGO | `factorial_*` | `factorial` (operator set x evidence) |
 | `matched` | YAGO | `matched_deletion_*`, `matched_song_*` | `matched_deletion`, `matched_song_baselines`, `matched_song_whygraph` |
 | `structural_ops` | YAGO | `yago`, `protocol`, `adversarial` | `song_structural_ops_paired` |
@@ -131,10 +131,25 @@ record also says whether the rewrite returns exactly the query before the fault 
 it keeps the pattern connected (no Cartesian product).
 
 - **Song, Song-data, Vasilyeva** (`whynot_compare_baselines.py`, profiles
-  `whynot_baselines.yaml`). These baselines have no why-not input; since the faulty query of
-  every case is empty (checked on the graph before the run), each is called in its own
-  why-empty mode with target [1, 100]. Cases whose faulty query is not empty are recorded as
-  not applicable for them (`--allow-nonempty`); WhyGraph runs on every case through `why.not`.
+  `whynot_baselines.yaml`). These are our re-implementations of the cardinality questions of
+  Song et al. (why-empty, why-few, why-many) and of Vasilyeva et al. (why-empty, why-so-many);
+  they take no missing node. The faulty query is empty in 138 of the 140 cases (checked on the
+  graph before the run), so each is called in its why-empty mode with target [1, 100]; the
+  two cases whose faulty query is not empty are recorded as not applicable for them
+  (`--allow-nonempty`). WhyGraph runs on every case through `why.not`.
+- **Song et al.'s why-not** (Song, Namaki and Wu, ICDE 2019), re-implemented for Cypher in
+  `song_whynot.py` (runner `whynot_compare_sparql.py`, methods `song-whynot19` and
+  `song-whynot19-m99`). It receives the missing node and only relaxes the query: RxL turns a
+  literal `u.A = c` into `u.A <= a` or `u.A >= a`, with `a` taken from the nodes with `u`'s
+  label near the missing node; RmL removes a literal; RmE removes an edge; no operator changes
+  a node label, an edge label or a direction. Operator costs follow the paper (output
+  centrality `oc(u, u_o) = d_Q / (d(u, u_o) + 1)`, budget `B = 4`; relaxation weight 1, the
+  cheapest), and a rewrite keeps the connected component of the output node. ExactWhyNot
+  checks the bounded operator sets on the data in ascending cost and returns the first that
+  contains the missing node and satisfies the guard `|Q'(G) \ (Q(G) u V_C)| <= m`:
+  `song-whynot19` uses the paper's default `m = 2`, `song-whynot19-m99` uses `m = 99`, which
+  matches the 100-row target. Checking every bounded set, not only the maximal ones, is
+  generous to the method.
 - **ANNA** (Wang et al., Knowledge and Information Systems, 2019) and **Shiny** (Parkin et
   al., WISE 2022), two why-not methods for SPARQL, re-implemented for Cypher in
   `sparql_whynot_methods.py` (runner `whynot_compare_sparql.py`). They do not use the
@@ -159,9 +174,10 @@ it keeps the pattern connected (no Cartesian product).
     first because a reversed predicate has similarity 1 with itself, the maximum of ANNA's
     term similarity.
 
-The re-implementation can be checked without Neo4j: `python3 experiments/test_sparql_whynot_methods.py`
-parses every why-not case, checks that every generated query is accepted by the oracle, and
-runs both methods on a synthetic graph built from each case.
+The re-implementations can be checked without Neo4j: `python3 experiments/test_sparql_whynot_methods.py`
+and `python3 experiments/test_song_whynot.py` parse every why-not case, check that every
+generated query is accepted by the oracle, and run the methods on a synthetic graph built
+from each case.
 
 ### Generating new workloads
 
@@ -178,4 +194,4 @@ data so that every request is a real anomaly.
 
 ## 6. License
 
-MIT;
+MIT; see `LICENSE`.
